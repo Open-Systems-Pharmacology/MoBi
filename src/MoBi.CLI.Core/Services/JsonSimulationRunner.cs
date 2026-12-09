@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Data;
 using System.IO;
+using System.Linq;
 using System.Threading.Tasks;
 using MoBi.CLI.Core.RunOptions;
 using MoBi.Core.Domain.Model;
@@ -11,8 +12,10 @@ using OSPSuite.CLI.Core.Services;
 using OSPSuite.Core.Domain;
 using OSPSuite.Core.Extensions;
 using OSPSuite.Core.Services;
+using OSPSuite.Utility;
 using OSPSuite.Utility.Exceptions;
 using OSPSuite.Utility.Extensions;
+using SnapshotProject = MoBi.Core.Snapshots.Project;
 
 namespace MoBi.CLI.Core.Services
 {
@@ -89,18 +92,31 @@ namespace MoBi.CLI.Core.Services
          _logger.AddInfo($"Starting batch simulation export for file '{snapshotFile}'");
          try
          {
-            var project = await _snapshotTask.LoadProjectFromSnapshotFileAsync(snapshotFile.FullName, runSimulations: true);
+            //the exported files are prefixed with the name of the snapshot file, which is unique in the input folder,
+            //and not with the project name stored in the snapshot, which two snapshot files can share
+            var snapshotName = FileHelper.FileNameFromFileFullPath(snapshotFile.FullName);
+
+            var snapshot = await _snapshotTask.LoadSnapshotFromFileAsync<SnapshotProject>(snapshotFile.FullName);
+            var project = await _snapshotTask.LoadProjectFromSnapshotAsync(snapshot, runSimulations: true);
             if (project == null)
                throw new OSPSuiteException($"Failed to load snapshot '{snapshotFile.FullName}'.");
 
             var numberOfSimulations = project.Simulations.Count;
-            _logger.AddInfo($"{numberOfSimulations} {"simulation".PluralizeIf(numberOfSimulations)} found in file '{snapshotFile}'", project.Name);
+            _logger.AddInfo($"{numberOfSimulations} {"simulation".PluralizeIf(numberOfSimulations)} found in file '{snapshotFile}'", snapshotName);
+
+            //a simulation that cannot be loaded is only logged by the snapshot loader and is missing from the project
+            var simulationNamesInSnapshot = snapshot.Simulations?.Select(x => x.Name) ?? Enumerable.Empty<string>();
+            foreach (var simulationName in simulationNamesInSnapshot.Except(project.Simulations.AllNames()))
+            {
+               batchRun.FailedSimulationCount++;
+               _logger.AddError($"Simulation '{simulationName}' could not be loaded", snapshotName);
+            }
 
             var simulationExportOptions = new SimulationExportOptions
             {
                OutputFolder = outputFolder,
                ExportMode = exportMode,
-               ProjectName = project.Name,
+               ProjectName = snapshotName,
                PrependProjectName = true
             };
 
@@ -181,7 +197,7 @@ namespace MoBi.CLI.Core.Services
                   failures.Add($"{FailedSnapshotCount} {"snapshot".PluralizeIf(FailedSnapshotCount)} failed to load");
 
                if (FailedSimulationCount > 0)
-                  failures.Add($"{FailedSimulationCount} {"simulation".PluralizeIf(FailedSimulationCount)} failed to run or export");
+                  failures.Add($"{FailedSimulationCount} {"simulation".PluralizeIf(FailedSimulationCount)} failed to load, run or export");
 
                return $"{failures.ToString(" and ")}. See the log for details.";
             }

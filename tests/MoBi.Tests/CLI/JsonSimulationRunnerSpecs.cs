@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Threading.Tasks;
 using FakeItEasy;
 using MoBi.CLI.Core.RunOptions;
@@ -12,6 +13,8 @@ using OSPSuite.CLI.Core.Services;
 using OSPSuite.Core.Services;
 using OSPSuite.Utility;
 using OSPSuite.Utility.Exceptions;
+using SnapshotProject = MoBi.Core.Snapshots.Project;
+using SnapshotSimulation = MoBi.Core.Snapshots.Simulation;
 
 namespace MoBi.CLI
 {
@@ -70,15 +73,27 @@ namespace MoBi.CLI
          return snapshotFile;
       }
 
-      protected MoBiProject ProjectWith(string projectName, params IMoBiSimulation[] simulations)
+      /// <summary>
+      ///    Creates the snapshot file <paramref name="name" /> defining the <paramref name="loadedSimulations" /> and the
+      ///    <paramref name="simulationNamesNotLoaded" />. Only the former are part of the project loaded from it.
+      /// </summary>
+      protected void CreateSnapshot(string name, IMoBiSimulation[] loadedSimulations, params string[] simulationNamesNotLoaded)
       {
-         var project = new MoBiProject { Name = projectName };
-         foreach (var simulation in simulations)
+         var snapshotFile = CreateSnapshotFile(name);
+         var snapshot = new SnapshotProject
+         {
+            Name = "Project",
+            Simulations = loadedSimulations.Select(x => x.Name).Concat(simulationNamesNotLoaded).Select(x => new SnapshotSimulation { Name = x }).ToArray()
+         };
+
+         var project = new MoBiProject { Name = snapshot.Name };
+         foreach (var simulation in loadedSimulations)
          {
             project.AddSimulation(simulation);
          }
 
-         return project;
+         A.CallTo(() => _snapshotTask.LoadSnapshotFromFileAsync<SnapshotProject>(snapshotFile)).Returns(snapshot);
+         A.CallTo(() => _snapshotTask.LoadProjectFromSnapshotAsync(snapshot, true)).Returns(project);
       }
 
       protected IMoBiSimulation SimulationNamed(string name, bool hasResults)
@@ -99,15 +114,13 @@ namespace MoBi.CLI
    public class When_running_the_simulations_of_a_snapshot_file : concern_for_JsonSimulationRunner
    {
       private IMoBiSimulation _simulation;
-      private string _snapshotFile;
       private SimulationExportOptions _exportOptions;
 
       protected override async Task Context()
       {
          await base.Context();
-         _snapshotFile = CreateSnapshotFile("snapshot");
          _simulation = SimulationNamed("Sim", hasResults: true);
-         A.CallTo(() => _snapshotTask.LoadProjectFromSnapshotFileAsync(_snapshotFile, true)).Returns(ProjectWith("Project", _simulation));
+         CreateSnapshot("snapshot", new[] { _simulation });
          A.CallTo(() => _simulationExporter.ExportAsync(_simulation, A<SimulationExportOptions>._))
             .Invokes(x => _exportOptions = x.GetArgument<SimulationExportOptions>(1));
       }
@@ -119,11 +132,11 @@ namespace MoBi.CLI
       }
 
       [Observation]
-      public void should_export_the_simulation_to_the_output_folder_using_the_project_name_as_prefix()
+      public void should_export_the_simulation_to_the_output_folder_using_the_name_of_the_snapshot_file_as_prefix()
       {
          _exportOptions.OutputFolder.ShouldBeEqualTo(_outputFolder);
          _exportOptions.ExportMode.ShouldBeEqualTo(SimulationExportMode.Csv | SimulationExportMode.Pkml);
-         _exportOptions.ProjectName.ShouldBeEqualTo("Project");
+         _exportOptions.ProjectName.ShouldBeEqualTo("snapshot");
          _exportOptions.PrependProjectName.ShouldBeTrue();
       }
 
@@ -146,8 +159,7 @@ namespace MoBi.CLI
       {
          await base.Context();
          _runOptions.ExportMode = SimulationExportMode.Pkml;
-         var snapshotFile = CreateSnapshotFile("snapshot");
-         A.CallTo(() => _snapshotTask.LoadProjectFromSnapshotFileAsync(snapshotFile, true)).Returns(ProjectWith("Project", SimulationNamed("Sim", hasResults: true)));
+         CreateSnapshot("snapshot", new[] { SimulationNamed("Sim", hasResults: true) });
       }
 
       [Observation]
@@ -159,22 +171,17 @@ namespace MoBi.CLI
 
    public class When_running_a_snapshot_file_containing_a_simulation_that_could_not_be_run : concern_for_JsonSimulationRunner
    {
-      private IMoBiSimulation _failedSimulation;
-
       protected override async Task Context()
       {
          await base.Context();
-         var snapshotFile = CreateSnapshotFile("snapshot");
-         _failedSimulation = SimulationNamed("FailedSim", hasResults: false);
-         A.CallTo(() => _snapshotTask.LoadProjectFromSnapshotFileAsync(snapshotFile, true))
-            .Returns(ProjectWith("Project", SimulationNamed("RunSim", hasResults: true), _failedSimulation));
+         CreateSnapshot("snapshot", new[] { SimulationNamed("RunSim", hasResults: true), SimulationNamed("FailedSim", hasResults: false) });
       }
 
       [Observation]
       public void should_fail_once_all_simulations_were_processed()
       {
          _exception.ShouldBeAnInstanceOf<OSPSuiteException>();
-         _exception.Message.Contains("1 simulation failed to run or export").ShouldBeTrue();
+         _exception.Message.Contains("1 simulation failed to load, run or export").ShouldBeTrue();
       }
 
       [Observation]
@@ -186,6 +193,37 @@ namespace MoBi.CLI
       }
    }
 
+   public class When_running_a_snapshot_file_containing_a_simulation_that_could_not_be_loaded : concern_for_JsonSimulationRunner
+   {
+      private IMoBiSimulation _loadedSimulation;
+
+      protected override async Task Context()
+      {
+         await base.Context();
+         _loadedSimulation = SimulationNamed("LoadedSim", hasResults: true);
+         CreateSnapshot("snapshot", new[] { _loadedSimulation }, "NotLoadedSim");
+      }
+
+      [Observation]
+      public void should_fail_once_all_simulations_were_processed()
+      {
+         _exception.ShouldBeAnInstanceOf<OSPSuiteException>();
+         _exception.Message.Contains("1 simulation failed to load, run or export").ShouldBeTrue();
+      }
+
+      [Observation]
+      public void should_still_export_the_simulation_that_was_loaded()
+      {
+         A.CallTo(() => _simulationExporter.ExportAsync(_loadedSimulation, A<SimulationExportOptions>._)).MustHaveHappened();
+      }
+
+      [Observation]
+      public void should_log_the_name_of_the_simulation_that_could_not_be_loaded()
+      {
+         A.CallTo(_logger).Where(x => x.Method.Name == nameof(IOSPSuiteLogger.AddToLog) && x.Arguments.Get<string>(0).Contains("NotLoadedSim")).MustHaveHappened();
+      }
+   }
+
    public class When_running_a_folder_containing_a_snapshot_file_that_cannot_be_loaded : concern_for_JsonSimulationRunner
    {
       private IMoBiSimulation _simulation;
@@ -194,10 +232,10 @@ namespace MoBi.CLI
       {
          await base.Context();
          var invalidSnapshotFile = CreateSnapshotFile("invalid");
-         var validSnapshotFile = CreateSnapshotFile("valid");
+         A.CallTo(() => _snapshotTask.LoadSnapshotFromFileAsync<SnapshotProject>(invalidSnapshotFile)).Throws(new OSPSuiteException("Cannot load"));
+
          _simulation = SimulationNamed("Sim", hasResults: true);
-         A.CallTo(() => _snapshotTask.LoadProjectFromSnapshotFileAsync(invalidSnapshotFile, true)).Throws(new OSPSuiteException("Cannot load"));
-         A.CallTo(() => _snapshotTask.LoadProjectFromSnapshotFileAsync(validSnapshotFile, true)).Returns(ProjectWith("Project", _simulation));
+         CreateSnapshot("valid", new[] { _simulation });
       }
 
       [Observation]

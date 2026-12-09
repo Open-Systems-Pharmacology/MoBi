@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using Newtonsoft.Json.Linq;
 using OSPSuite.BDDHelper;
 using OSPSuite.BDDHelper.Extensions;
 using OSPSuite.CLI.Core.Services;
@@ -206,6 +207,49 @@ namespace MoBi.R.Tests.Services
       {
          The.Action(() => sut.RunSimulations(_inputFolder, _outputFolder)).ShouldThrowAn<OSPSuiteException>();
          File.Exists(OutputFile("snapshot_no_pksim_modules-test-Results.csv")).ShouldBeTrue();
+      }
+   }
+
+   internal class When_running_the_simulations_of_a_snapshot_containing_a_simulation_that_cannot_be_loaded : concern_for_running_the_simulations_of_snapshots
+   {
+      private Exception _exception;
+
+      protected override void Context()
+      {
+         base.Context();
+         var snapshot = JObject.Parse(File.ReadAllText(_snapshotFile));
+         var simulations = (JArray)snapshot["Simulations"];
+         var invalidSimulation = simulations[0].DeepClone();
+         invalidSimulation["Name"] = "invalid";
+         invalidSimulation["Configuration"]["ModuleConfigurations"][0]["Module"] = "ThisModuleDoesNotExist";
+         simulations.Add(invalidSimulation);
+         File.WriteAllText(Path.Combine(_inputFolder, "snapshot.json"), snapshot.ToString());
+      }
+
+      protected override void Because()
+      {
+         try
+         {
+            sut.RunSimulations(_inputFolder, _outputFolder);
+         }
+         catch (Exception e)
+         {
+            _exception = e;
+         }
+      }
+
+      [Observation]
+      public void should_fail()
+      {
+         _exception.ShouldBeAnInstanceOf<OSPSuiteException>();
+         _exception.Message.Contains("1 simulation failed to load, run or export").ShouldBeTrue();
+      }
+
+      [Observation]
+      public void should_only_export_the_simulation_that_could_be_loaded()
+      {
+         File.Exists(OutputFile("snapshot-test-Results.csv")).ShouldBeTrue();
+         File.Exists(OutputFile("snapshot-invalid-Results.csv")).ShouldBeFalse();
       }
    }
 }
