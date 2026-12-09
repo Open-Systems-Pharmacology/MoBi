@@ -106,8 +106,13 @@ namespace MoBi.CLI.Core.Services
 
             //a simulation that cannot be loaded is only logged by the snapshot loader and is missing from the project
             var simulationNamesInSnapshot = snapshot.Simulations?.Select(x => x.Name) ?? Enumerable.Empty<string>();
-            foreach (var simulationName in simulationNamesInSnapshot.Except(project.Simulations.AllNames()))
+            var loadedSimulationNames = project.Simulations.AllNames().ToList();
+            foreach (var simulationName in simulationNamesInSnapshot)
             {
+               //only one occurrence is removed so that simulations sharing a name are counted one by one
+               if (loadedSimulationNames.Remove(simulationName))
+                  continue;
+
                batchRun.FailedSimulationCount++;
                _logger.AddError($"Simulation '{simulationName}' could not be loaded", snapshotName);
             }

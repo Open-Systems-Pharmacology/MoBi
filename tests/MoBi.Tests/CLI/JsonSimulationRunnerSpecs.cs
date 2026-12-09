@@ -224,6 +224,22 @@ namespace MoBi.CLI
       }
    }
 
+   public class When_running_a_snapshot_file_containing_two_simulations_with_the_same_name_of_which_only_one_could_be_loaded : concern_for_JsonSimulationRunner
+   {
+      protected override async Task Context()
+      {
+         await base.Context();
+         CreateSnapshot("snapshot", new[] { SimulationNamed("Sim", hasResults: true) }, "Sim");
+      }
+
+      [Observation]
+      public void should_fail_because_of_the_simulation_that_could_not_be_loaded()
+      {
+         _exception.ShouldBeAnInstanceOf<OSPSuiteException>();
+         _exception.Message.Contains("1 simulation failed to load, run or export").ShouldBeTrue();
+      }
+   }
+
    public class When_running_a_folder_containing_a_snapshot_file_that_cannot_be_loaded : concern_for_JsonSimulationRunner
    {
       private IMoBiSimulation _simulation;
