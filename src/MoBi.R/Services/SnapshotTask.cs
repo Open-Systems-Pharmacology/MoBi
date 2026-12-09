@@ -26,17 +26,26 @@ namespace MoBi.R.Services
       /// </summary>
       void RunSnapshot(string inputFolder, string outputFolder, bool runSimulations = true,
          SnapshotExportMode exportMode = SnapshotExportMode.Snapshot, params string[] folders);
+
+      /// <summary>
+      ///    Runs every simulation of every snapshot file found in <paramref name="inputFolder" /> and exports them to
+      ///    <paramref name="outputFolder" /> in the formats selected by <paramref name="exportMode" />.
+      ///    Throws once all snapshots were processed if a snapshot could not be loaded or a simulation could not be run.
+      /// </summary>
+      void RunSimulations(string inputFolder, string outputFolder, SimulationExportMode exportMode = SimulationExportMode.Csv);
    }
 
    public class SnapshotTask : ISnapshotTask
    {
       private readonly CoreSnapshotTask _snapshotTask;
       private readonly IBatchRunner<MoBiSnapshotRunOptions> _snapshotRunner;
+      private readonly IBatchRunner<MoBiJsonRunOptions> _simulationRunner;
 
-      public SnapshotTask(CoreSnapshotTask snapshotTask, IBatchRunner<MoBiSnapshotRunOptions> snapshotRunner)
+      public SnapshotTask(CoreSnapshotTask snapshotTask, IBatchRunner<MoBiSnapshotRunOptions> snapshotRunner, IBatchRunner<MoBiJsonRunOptions> simulationRunner)
       {
          _snapshotTask = snapshotTask;
          _snapshotRunner = snapshotRunner;
+         _simulationRunner = simulationRunner;
       }
 
       public MoBiSimulation[] LoadSimulationsFromSnapshot(string snapshotFile, params string[] simulationNames)
@@ -67,6 +76,18 @@ namespace MoBi.R.Services
          };
 
          _snapshotRunner.RunBatchAsync(runOptions).GetAwaiter().GetResult();
+      }
+
+      public void RunSimulations(string inputFolder, string outputFolder, SimulationExportMode exportMode = SimulationExportMode.Csv)
+      {
+         var runOptions = new MoBiJsonRunOptions
+         {
+            InputFolder = inputFolder,
+            OutputFolder = outputFolder,
+            ExportMode = exportMode
+         };
+
+         _simulationRunner.RunBatchAsync(runOptions).GetAwaiter().GetResult();
       }
    }
 }

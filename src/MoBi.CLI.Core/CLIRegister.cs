@@ -22,6 +22,7 @@ namespace MoBi.CLI.Core
 
          container.Register<IBatchRunner<MoBiSnapshotRunOptions>, SnapshotRunner>();
          container.Register<IBatchRunner<MoBiQualificationRunOptions>, QualificationRunner>();
+         container.Register<IBatchRunner<MoBiJsonRunOptions>, JsonSimulationRunner>();
          container.Register<IPathToPathElementsMapper, PathToPathElementsMapper>();
          container.Register<IDataColumnToPathElementsMapper, DataColumnToPathElementsMapper>();
       }
